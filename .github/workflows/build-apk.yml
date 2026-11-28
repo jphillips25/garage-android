@@ -1,0 +1,53 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Point the app at your website
+        run: |
+          python3 - <<'EOF2'
+          import json, re, sys
+          url = open('site-url.txt').read().strip()
+          if not re.match(r'^https://[^\s/]+\.github\.io(/\S*)?$', url) and not re.match(r'^https://\S+$', url) or 'PASTE' in url:
+              sys.exit('site-url.txt still needs your GitHub Pages address, for example https://yourname.github.io/garage/')
+          if not url.endswith('/'): url += '/'
+          cfg = json.load(open('capacitor.config.json'))
+          cfg['server'] = {'url': url, 'androidScheme': 'https', 'allowNavigation': [re.sub(r'^https://([^/]+).*$', r'\1', url)]}
+          json.dump(cfg, open('capacitor.config.json', 'w'), indent=2)
+          print('App will open', url)
+          EOF2
+      - run: npm install
+      - run: npx cap add android
+      - name: Add permissions
+        run: |
+          python3 - <<'EOF2'
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p).read()
+          perms = ['CAMERA', 'ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION', 'ACCESS_BACKGROUND_LOCATION',
+                   'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_LOCATION', 'POST_NOTIFICATIONS', 'WAKE_LOCK']
+          add = ''.join('    <uses-permission android:name="android.permission.%s" />\n' % x for x in perms
+                        if 'android.permission.%s"' % x not in s)
+          s = s.replace('<application', add + '    <application', 1)
+          open(p, 'w').write(s)
+          print(open(p).read())
+          EOF2
+      - run: npx capacitor-assets generate --android
+      - run: npx cap sync android
+      - name: Build debug APK
+        run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: garage-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
